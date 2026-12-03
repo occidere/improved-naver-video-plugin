@@ -44,3 +44,17 @@
 
 ## 4. Contribute
 - 오타 수정이나 버그 픽스, 신규 기능 추가 등 컨트리뷰션에 대해선 항상 환영입니다 😄
+
+### 로컬 테스트
+
+```sh
+npm ci
+npx playwright install chromium
+npm test
+npm run test:extension
+```
+
+회귀 테스트는 현재 Prism PC 플레이어의 주요 DOM 구조를 재현하여 지연 로딩,
+최대 화질 선택, 배속 변경, 음량, 설정 변경 및 게시글 이동을 확인합니다.
+별도로 `test:extension`은 실제 MV3 확장 설치와 동일 출처 iframe에서의
+콘텐츠 스크립트 삽입 및 설정 변경을 검증합니다.

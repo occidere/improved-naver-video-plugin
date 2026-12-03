@@ -1,25 +1,25 @@
 class SetDefaultVolumeDecorator extends Decorator {
 
     // can be decorated any time
-    async decorate(prismPlayer) {
-        const isDecoratedBeforeLoaded = !prismPlayer.loaded;
-
-        // get defaultVolume (volume that user can see in popup.html)
-        const settings = await chrome.storage.sync.get(['defaultVolume']);
-        const defaultVolume = parseFloat(settings['defaultVolume']);
-
-        // 1.0 : userVolume = maxVolume : adjustedVolume
-        const maxVolume = await prismPlayer.getMaxVolume();
-        let adjustedVolume = maxVolume * defaultVolume;
-        if (!isNaN(adjustedVolume)) {
-            if (isDecoratedBeforeLoaded) {
-                await sleep(100); // fix volume slider bug
+    decorate(prismPlayer) {
+        let active = true;
+        const applyVolume = async () => {
+            const settings = await chrome.storage.sync.get(['defaultVolume']);
+            const volume = Number.parseFloat(settings.defaultVolume);
+            if (active && prismPlayer.loaded && Number.isFinite(volume)) {
+                prismPlayer.query('video').volume = Math.max(0, Math.min(1, prismPlayer._maxVolume * volume));
             }
-            prismPlayer.query('video').volume = adjustedVolume;
-        }
+        };
+        prismPlayer.addEventListener('firstloaded', applyVolume, { once: true });
+        applyVolume();
+        prismPlayer.attachListeners(this, { applyVolume, cancel: () => { active = false; } });
     }
 
-    async clear() {
+    async clear(prismPlayer) {
+        const { applyVolume, cancel } = prismPlayer.getAttachedListeners(this);
+        cancel();
+        prismPlayer.removeEventListener('firstloaded', applyVolume);
+        prismPlayer.detachListeners(this);
         return true;
     }
 }

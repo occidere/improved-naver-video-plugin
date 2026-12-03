@@ -18,37 +18,24 @@ class PlaybackRateDisplayDecorator extends Decorator {
                 prismPlayer.element.click(); // close setting pane
             } else {
                 await sleep(10);
-                prismPlayer.query('playbackRateSettingMenu').click(); // open setting pane
+                prismPlayer.query('playbackRateSettingMenu')?.click(); // open setting pane
             }
         });
 
-        // detect item check
-        const checkObserver = new ClassChangeObserver(CHECKED_SETTING_ITEM_CLASS,
-            (appeared, li) => {
-                if (appeared) {
-                    const playbackRateDisplay = this.getPlaybackRateDisplay(prismPlayer);
-                    this.setTextFromItem(playbackRateDisplay, li);
-                }
-            });
-
-        // apply observer
-        const lis = prismPlayer.queryAll('playbackRateSettingItems');
-        for (const li of lis) {
-            checkObserver.observe(li);
-            // apply now
-            if (this.isSettingItemChecked(li)) {
-                this.setTextFromItem(playbackRateDisplay, li);
-            }
-        }
-
-        prismPlayer.attachListeners(this, { checkObserver });
+        const video = prismPlayer.query('video');
+        const refresh = () => {
+            const rate = video.playbackRate;
+            this.setText(playbackRateDisplay, (Number.isInteger(rate) ? rate.toFixed(1) : rate) + 'x');
+        };
+        video.addEventListener('ratechange', refresh);
+        refresh();
+        prismPlayer.attachListeners(this, { refresh, playbackRateDisplay });
     }
 
     async clear(prismPlayer) {
-        const { checkObserver } = prismPlayer.getAttachedListeners(this);
-
-        this.getPlaybackRateDisplay(prismPlayer).remove();
-        checkObserver.disconnect();
+        const { refresh, playbackRateDisplay } = prismPlayer.getAttachedListeners(this);
+        playbackRateDisplay.remove();
+        prismPlayer.query('video').removeEventListener('ratechange', refresh);
 
         prismPlayer.detachListeners(this);
         return true;

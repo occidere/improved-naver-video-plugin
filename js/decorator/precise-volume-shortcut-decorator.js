@@ -8,16 +8,10 @@ class PreciseVolumeShortcutDecorator extends Decorator {
     static {
         this.updateVolumeNumber();
         this.updateVolumeAddMode();
-        chrome.runtime.onMessage.addListener((message) => {
-            if (message.app !== APP_NAME) return;
-            switch (message.event) {
-                case VOLUME_NUMBER_CHANGED_EVENT:
-                    this.updateVolumeNumber();
-                    break;
-                case MORE_PRECISE_IN_LOW_VOLUME_SETTING_CHANGED:
-                    this.updateVolumeAddMode();
-                    break;
-            }
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'sync') return;
+            if ('volumeNumber' in changes) this.volumeNumber = parseInt(changes.volumeNumber.newValue);
+            if ('morePreciseInLowVolume' in changes) this.isMorePreciseMode = changes.morePreciseInLowVolume.newValue;
         });
     }
 
@@ -31,8 +25,7 @@ class PreciseVolumeShortcutDecorator extends Decorator {
         this.isMorePreciseMode = settings['morePreciseInLowVolume'];
     }
 
-    async decorate(prismPlayer) {
-        await prismPlayer.getMaxVolume(); // wait until max volume is set
+    decorate(prismPlayer) {
         const video = prismPlayer.query('video');
         let currentVolume = video.volume;
         const volumeChangeListener = (event) => {
@@ -45,6 +38,7 @@ class PreciseVolumeShortcutDecorator extends Decorator {
             if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return;
             prismPlayer.query('video').volume = currentVolume; // ignore default action
             const amount = PreciseVolumeShortcutDecorator.volumeNumber;
+            if (!Number.isFinite(amount)) return;
             if (event.code === 'ArrowUp') {
                 this.addVolume(prismPlayer, currentVolume, amount);
             } else if (event.code === 'ArrowDown') {
@@ -69,7 +63,8 @@ class PreciseVolumeShortcutDecorator extends Decorator {
     // currentVolume: float
     // amount: int - percentage with regard to max volume
     async addVolume(prismPlayer, currentVolume, amount) {
-        const maxVolume = await prismPlayer.getMaxVolume();
+        const maxVolume = prismPlayer._maxVolume || 1;
+        if (!Number.isFinite(amount)) return;
         let diffVolumeRatio = amount / 100;
         if (PreciseVolumeShortcutDecorator.isMorePreciseMode) {
             diffVolumeRatio = this.getDiffVolumeRatioInMorePreciseMode(diffVolumeRatio, currentVolume / maxVolume);

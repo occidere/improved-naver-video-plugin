@@ -11,7 +11,7 @@ class PlaybackRateShortcutDecorator extends Decorator {
             } else if (event.code === 'BracketRight') {
                 items[index + 1]?.click();
             } else if (event.code === 'Backslash') {
-                this.getPlaybackRateSettingItemByText(items, '1.0x').click();
+                this.getPlaybackRateSettingItemByText(items, '1.0x')?.click();
             }
         };
         prismPlayer.element.addEventListener('keydown', playerKeyDownListener);
@@ -43,7 +43,7 @@ class PlaybackRateShortcutDecorator extends Decorator {
     getPlaybackRateSettingItemByText(lis, playbackRateText) {
         for (const li of lis) {
             const span = this.getPlaybackRateSettingItemSpan(li);
-            if (span.textContent.includes(playbackRateText)) {
+            if (span?.textContent.includes(playbackRateText)) {
                 return li;
             }
         }

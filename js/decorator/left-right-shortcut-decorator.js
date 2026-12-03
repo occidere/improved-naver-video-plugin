@@ -4,12 +4,9 @@ class LeftRightShortcutDecorator extends Decorator {
 
     static {
         this.updateTimeNumber();
-        chrome.runtime.onMessage.addListener((message) => {
-            if (message.app !== APP_NAME) return;
-            switch (message.event) {
-                case TIME_NUMBER_CHANGED_EVENT:
-                    this.updateTimeNumber();
-                    break;
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area === 'sync' && 'timeNumber' in changes) {
+                this.timeNumber = parseFloat(changes.timeNumber.newValue);
             }
         });
     }
@@ -25,6 +22,7 @@ class LeftRightShortcutDecorator extends Decorator {
             if (event.code !== 'KeyJ' && event.code !== 'KeyL') return;
             const video = prismPlayer.query('video');
             const amount = LeftRightShortcutDecorator.timeNumber;
+            if (!Number.isFinite(amount)) return;
             if (event.code === 'KeyJ') {
                 video.currentTime -= amount;
             } else if (event.code === 'KeyL') {

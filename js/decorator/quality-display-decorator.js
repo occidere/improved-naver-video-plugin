@@ -13,52 +13,31 @@ class QualityDisplayDecorator extends Decorator {
                 prismPlayer.element.click(); // close setting pane
             } else {
                 await sleep(10);
-                prismPlayer.query('qualitySettingMenu').click(); // open setting pane
+                prismPlayer.query('qualitySettingMenu')?.click(); // open setting pane
             }
         });
 
-        // detect item check
-        const checkObserver = new ClassChangeObserver(CHECKED_SETTING_ITEM_CLASS,
-            (appeared, li) => {
-                if (appeared) {
-                    const qualityDisplay = this.getQualityDisplay(prismPlayer);
-                    this.setTextFromItem(qualityDisplay, li);
-                }
-            });
-
-        // detect 'auto' item text changes
-        const autoObserver = new TextChangeObserver(
-            (changedText, span) => {
-                const li = span.closest('li');
-                if (this.isSettingItemChecked(li)) {
-                    const qualityDisplay = this.getQualityDisplay(prismPlayer);
-                    this.setText(qualityDisplay, changedText);
-                }
-            });
-
-        // apply observers
-        const lis = await prismPlayer.getQualitySettingItems();
-        for (const li of lis) {
-            checkObserver.observe(li);
-            if (this.isQualitySettingItemAuto(li)) {
-                const span = this.getQualitySettingItemSpan(li);
-                autoObserver.observe(span);
-            }
-            // apply now
-            if (this.isSettingItemChecked(li)) {
-                this.setTextFromItem(qualityDisplay, li);
-            }
-        }
-
-        prismPlayer.attachListeners(this, { checkObserver, autoObserver });
+        const video = prismPlayer.query('video');
+        const refresh = () => {
+            const selected = [...prismPlayer.getQualitySettingItems()].find(li => this.isSettingItemChecked(li));
+            const text = this.getQualitySettingItemSpan(selected)?.textContent
+                || (video.videoHeight ? video.videoHeight + 'p' : '—');
+            this.setText(qualityDisplay, text);
+        };
+        const observer = new MutationObserver(refresh);
+        observer.observe(prismPlayer.element, {
+            subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'aria-checked']
+        });
+        video.addEventListener('resize', refresh);
+        refresh();
+        prismPlayer.attachListeners(this, { observer, refresh, qualityDisplay });
     }
 
     async clear(prismPlayer) {
-        const { checkObserver, autoObserver } = prismPlayer.getAttachedListeners(this);
-
-        this.getQualityDisplay(prismPlayer).remove();
-        checkObserver.disconnect();
-        autoObserver.disconnect();
+        const { observer, refresh, qualityDisplay } = prismPlayer.getAttachedListeners(this);
+        observer.disconnect();
+        prismPlayer.query('video').removeEventListener('resize', refresh);
+        qualityDisplay.remove();
 
         prismPlayer.detachListeners(this);
         return true;
@@ -88,7 +67,8 @@ class QualityDisplayDecorator extends Decorator {
 
     setText(qualityDisplay, qualityText) {
         const span = this.getQualitySettingItemSpan(qualityDisplay);
-        span.textContent = qualityText.trim();
+        const text = qualityText.trim();
+        if (span.textContent !== text) span.textContent = text;
     }
 
     setTextFromItem(qualityDisplay, li) {
@@ -103,10 +83,10 @@ class QualityDisplayDecorator extends Decorator {
     }
 
     getQualitySettingItemSpan(el) {
-        return el.querySelector('span.' + QUALITY_SETTING_ITEM_SPAN_CLASS);
+        return el?.querySelector('span.' + QUALITY_SETTING_ITEM_SPAN_CLASS + ', span.pzp-pc-ui-setting-quality-item__prefix');
     }
 
     isSettingItemChecked(li) {
-        return li.classList.contains(CHECKED_SETTING_ITEM_CLASS);
+        return li.classList.contains(CHECKED_SETTING_ITEM_CLASS) || li.classList.contains('pzp-pc-ui-setting-item--checked') || li.getAttribute('aria-checked') === 'true';
     }
 }

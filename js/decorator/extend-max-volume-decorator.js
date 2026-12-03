@@ -26,14 +26,34 @@ class ExtendMaxVolumeDecorator extends Decorator {
         const button = this.createVolumeExtendButton();
         volumeControl.appendChild(button);
 
-        button.addEventListener('click', () => {
-            const audioContext = ExtendMaxVolumeDecorator.getAudioContext();
-            const gainNode = ExtendMaxVolumeDecorator.getGainNode(audioContext);
-            if (!prismPlayer.source) {
-                prismPlayer.source = audioContext.createMediaElementSource(prismPlayer.query('video'));
+        button.addEventListener('click', async () => {
+            const video = prismPlayer.query('video');
+            // Do not change the media CORS mode after loading: Web Audio
+            // cannot amplify a cross-origin resource without CORS access.
+            const src = video.currentSrc || video.src;
+            if (!src || (!video.crossOrigin && new URL(src, location.href).origin !== location.origin)) {
+                button.title = '이 동영상은 음량 증폭을 지원하지 않습니다.';
+                return;
             }
-            prismPlayer.source.disconnect();
-            prismPlayer.source.connect(gainNode);
+            const audioContext = ExtendMaxVolumeDecorator.getAudioContext();
+            try {
+                await audioContext.resume();
+            } catch (error) {
+                console.warn(APP_NAME, error);
+                return;
+            }
+            if (!button.isConnected) return;
+            try {
+                const gainNode = ExtendMaxVolumeDecorator.getGainNode(audioContext);
+                if (!prismPlayer.source) {
+                    prismPlayer.source = audioContext.createMediaElementSource(video);
+                }
+                prismPlayer.source.disconnect();
+                prismPlayer.source.connect(gainNode);
+            } catch (error) {
+                console.warn(APP_NAME, error);
+                return;
+            }
 
             this.getQualityDisplay(prismPlayer)?.remove();
         });

@@ -3,13 +3,41 @@ class VideoPlayerFinder {
     callback = null;
     videoPlayers = [];
 
-    // return true if connected successfully
-    // return false if video player cannot exist
     connect(document) {
-        throw new Error("Method 'connect(...)' must be implemented.");
-        // '->' means statically loaded
-        // '>>' means dynamically loaded
-        // loading order can be found by using MutationObserver
+        // Each matching frame has its own content script. Observe its document
+        // rather than relying on an iframe load event or the article hierarchy.
+        const scan = () => {
+            const elements = new Set(document.querySelectorAll('.pzp-pc'));
+            this.videoPlayers = this.videoPlayers.filter(player => {
+                if (elements.has(player.element) && player.element.querySelector('video') === player.query('video')) {
+                    return true;
+                }
+                this.onRemove?.(player);
+                player.dispose();
+                return false;
+            });
+            const known = new Set(this.videoPlayers.map(player => player.element));
+            for (const element of elements) {
+                if (!known.has(element) && element.querySelector('video')) {
+                    this.videoPlayers.push(new PrismPlayer(element));
+                }
+            }
+            for (const player of this.videoPlayers) this.callback?.(player);
+        };
+        let queued = false;
+        this.observer = new MutationObserver(mutations => {
+            if (!mutations.some(mutation => [...mutation.addedNodes, ...mutation.removedNodes]
+                .some(node => node.nodeType === Node.ELEMENT_NODE))) return;
+            if (queued) return;
+            queued = true;
+            requestAnimationFrame(() => {
+                queued = false;
+                scan();
+            });
+        });
+        this.observer.observe(document, { childList: true, subtree: true });
+        scan();
+        return true;
     }
 
     // callback: (VideoPlayer) => void
