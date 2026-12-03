@@ -110,3 +110,53 @@ test('unpacked extension auto-plays only the first video and pauses the previous
     await page.getByRole('button', { name: 'Play first' }).click();
     await page.waitForFunction(() => !document.querySelector('#first video').paused && !document.querySelector('#second video').paused);
 });
+
+test('every popup checkbox and numeric/range setting persists through a popup reload', async t => {
+    const context = await chromium.launchPersistentContext('', {
+        channel: 'chromium',
+        args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
+    });
+    t.after(() => context.close());
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const getSettings = () => worker.evaluate(() => chrome.storage.sync.get(null));
+    const popup = await context.newPage();
+    await popup.goto('chrome-extension://' + new URL(worker.url()).hostname + '/popup.html');
+    await popup.waitForFunction(() => document.querySelector('#enableSwitch').checked);
+    const original = await getSettings();
+    const checkboxes = popup.locator('#settingContents input[type="checkbox"]');
+    const names = await checkboxes.evaluateAll(elements => elements.map(element => element.name));
+    assert.equal(names.length, 16);
+    for (const name of names) {
+        const checkbox = popup.locator('input[name="' + name + '"]');
+        await checkbox.setChecked(!original[name]);
+        await worker.evaluate(async ({ name, value }) => {
+            const deadline = Date.now() + 5000;
+            while (Date.now() < deadline) {
+                if ((await chrome.storage.sync.get(name))[name] === value) return;
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            throw new Error('Checkbox not persisted: ' + name);
+        }, { name, value: !original[name] });
+        await checkbox.setChecked(original[name]);
+    }
+    const volume = popup.locator('#volumeNumberInput');
+    const time = popup.locator('#timeNumberInput');
+    await volume.fill('100');
+    await volume.press('Tab');
+    assert.equal(await volume.inputValue(), '20');
+    await time.fill('1.5');
+    await time.press('Tab');
+    const range = popup.locator('#defaultVolumeRange');
+    await range.focus();
+    await range.press('End');
+    await popup.waitForFunction(() => document.querySelector('#defaultVolumeIndicator').textContent.includes('100'));
+    await popup.reload();
+    await popup.waitForFunction(() => document.querySelector('#defaultVolumeIndicator').textContent.includes('100'));
+    assert.equal(await range.inputValue(), '1');
+    assert.equal(await volume.inputValue(), '20');
+    assert.equal(await time.inputValue(), '1.5');
+    const saved = await getSettings();
+    assert.equal(saved.defaultVolume, '1');
+    assert.equal(saved.volumeNumber, '20');
+    assert.equal(saved.timeNumber, '1.5');
+});

@@ -147,7 +147,7 @@ for (const [name, url] of examples) {
 
         let maxVolume;
         await t.test('default volume changes immediately, fixed volume steps, and precise low-volume mode', async () => {
-            await change({ defaultVolume: '1.00' });
+            await change({ defaultVolume: '1.00', volumeNumber: '10', morePreciseInLowVolume: false });
             await wait(() => Number(document.querySelector('.pzp-pc__volume-slider').getAttribute('aria-valuenow')) === 100);
             maxVolume = await video.evaluate(v => v.volume);
             assert.ok(maxVolume > 0);
@@ -181,35 +181,26 @@ for (const [name, url] of examples) {
             await wait(() => Math.abs(document.querySelector('.pzp-pc video').currentTime - 10) < .15);
         });
 
-        await t.test('MAX button activates for compatible media at 100% volume', async () => {
+        await t.test('MAX button amplifies the real video without losing position, volume or playback', async () => {
             await change({ defaultVolume: '1.00' });
             await wait(() => Number(document.querySelector('.pzp-pc__volume-slider').getAttribute('aria-valuenow')) === 100);
             await bottomPlay.hover();
             const max = player.locator('.INVP__extend-max-volume');
             await max.waitFor({ state: 'visible' });
-            const compatible = await video.evaluate(v => {
-                const src = v.currentSrc || v.src;
-                return !!src && (!!v.crossOrigin || new URL(src, location.href).origin === location.origin);
-            });
+            await pause(video);
+            const before = await video.evaluate(v => ({ time: v.currentTime, volume: v.volume, rate: v.playbackRate }));
             await max.click();
-            if (compatible) {
-                await max.waitFor({ state: 'detached' });
-                console.log(name + ': MAX activated on permitted media');
-            } else {
-                assert.match(await max.getAttribute('title'), /지원하지 않습니다/);
-                const corsProbe = await video.evaluate(async v => {
-                    try {
-                        const response = await fetch(v.currentSrc || v.src, {
-                            method: 'HEAD', mode: 'cors', credentials: 'omit',
-                            signal: AbortSignal.timeout(5000),
-                        });
-                        return { corsReadable: true, status: response.status };
-                    } catch {
-                        return { corsReadable: false };
-                    }
-                });
-                console.log(name + ': source did not permit Web Audio; safe fallback confirmed', corsProbe);
-            }
+            await max.waitFor({ state: 'detached', timeout: 25000 });
+            await wait(({ time, volume, rate }) => {
+                const v = document.querySelector('.pzp-pc video');
+                return v.readyState >= 2 && v.paused && Math.abs(v.currentTime - time) < .2
+                    && Math.abs(v.volume - volume) < .02 && v.playbackRate === rate;
+            }, before);
+            assert.equal(await video.evaluate(v => !!v.crossOrigin || new URL(v.currentSrc).origin === location.origin), true);
+            await video.evaluate(v => v.play());
+            await wait(time => document.querySelector('.pzp-pc video').currentTime > time + .1, before.time);
+            await pause(video);
+            console.log(name + ': MAX activated on original media and retained playback state');
             await change({ extendMaxVolume: false });
             await max.waitFor({ state: 'detached' });
             await change({ defaultVolume: '0.50' });

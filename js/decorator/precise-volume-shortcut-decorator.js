@@ -27,9 +27,11 @@ class PreciseVolumeShortcutDecorator extends Decorator {
 
     decorate(prismPlayer) {
         const video = prismPlayer.query('video');
+        const ownerWindow = prismPlayer.element.ownerDocument.defaultView;
         const playerKeyDownListener = (event) => {
             if (!event.isTrusted) return;
             if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return;
+            if (!prismPlayer.element.contains(event.target)) return;
             if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
             const amount = PreciseVolumeShortcutDecorator.volumeNumber;
             if (!Number.isFinite(amount)) return;
@@ -43,15 +45,15 @@ class PreciseVolumeShortcutDecorator extends Decorator {
                 this.addVolume(prismPlayer, video.volume, -amount);
             }
         };
-        prismPlayer.element.addEventListener('keydown', playerKeyDownListener, true);
+        ownerWindow.addEventListener('keydown', playerKeyDownListener, true);
 
-        prismPlayer.attachListeners(this, { playerKeyDownListener });
+        prismPlayer.attachListeners(this, { playerKeyDownListener, ownerWindow });
     }
 
     async clear(prismPlayer) {
-        const { playerKeyDownListener } = prismPlayer.getAttachedListeners(this);
+        const { playerKeyDownListener, ownerWindow } = prismPlayer.getAttachedListeners(this);
 
-        prismPlayer.element.removeEventListener('keydown', playerKeyDownListener, true);
+        ownerWindow.removeEventListener('keydown', playerKeyDownListener, true);
 
         prismPlayer.detachListeners(this);
         return true;

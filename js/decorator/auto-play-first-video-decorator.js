@@ -22,7 +22,9 @@ class AutoPlayFirstVideoDecorator extends Decorator {
         }
         const events = ['keydown', 'pointerdown', 'touchend'];
         const mediaEvents = ['volumechange', 'loadedmetadata', 'play'];
-        let awaitingActivation = !isUserActivated() && !previousMuted;
+        // Automatic playback itself is not a request to make sound. Even
+        // a page with sticky activation should start muted until fresh input.
+        let awaitingActivation = true;
         const enforceMute = () => {
             if (awaitingActivation && !video.muted) video.muted = true;
         };
