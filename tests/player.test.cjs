@@ -251,9 +251,9 @@ test('volume amplification uses a same-origin media source and can be disabled',
     const { page, errors } = await setup(t, initialSettings, true);
     await waitForText(page, '#existing .INVP__quality-display .INVP__ui-label', '1080p');
     await page.evaluate(() => {
-        // One second of silent PCM audio in a local blob, so no network or
-        // external media resource is needed to exercise Web Audio.
-        const samples = 8000;
+        // A low-amplitude synthetic tone in a local blob, so the actual
+        // Web Audio signal can be measured without any external audio.
+        const samples = 8000 * 3;
         const bytes = new ArrayBuffer(44 + samples * 2);
         const view = new DataView(bytes);
         const write = (offset, text) => [...text].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
@@ -269,12 +269,39 @@ test('volume amplification uses a same-origin media source and can be disabled',
         view.setUint16(34, 16, true);
         write(36, 'data');
         view.setUint32(40, samples * 2, true);
+        for (let i = 0; i < samples; i++) {
+            view.setInt16(44 + i * 2, Math.round(600 * Math.sin(2 * Math.PI * 440 * i / 8000)), true);
+        }
         document.querySelector('video').src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
     });
     await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
     await page.locator('.INVP__extend-max-volume').click();
     await page.waitForFunction(() => !document.querySelector('.INVP__extend-max-volume'));
     assert.equal(await page.evaluate(() => ExtendMaxVolumeDecorator.gainNode.gain.value), 2.5);
+    const measuredGain = await page.evaluate(async () => {
+        const video = document.querySelector('video');
+        const gain = ExtendMaxVolumeDecorator.gainNode;
+        const analyser = ExtendMaxVolumeDecorator.audioContext.createAnalyser();
+        gain.connect(analyser);
+        const buffer = new Float32Array(analyser.fftSize);
+        const rms = async () => {
+            await new Promise(resolve => setTimeout(resolve, 150));
+            analyser.getFloatTimeDomainData(buffer);
+            return Math.sqrt(buffer.reduce((sum, sample) => sum + sample * sample, 0) / buffer.length);
+        };
+        try {
+            await video.play();
+            const amplified = await rms();
+            gain.gain.value = 1;
+            const normal = await rms();
+            return amplified / normal;
+        } finally {
+            gain.gain.value = 2.5;
+            gain.disconnect(analyser);
+            video.pause();
+        }
+    });
+    assert.ok(Math.abs(measuredGain - 2.5) < .3, 'measured audio amplitude gain: ' + measuredGain);
     await page.evaluate(() => changeSettings({ extendMaxVolume: false }));
     await page.evaluate(() => changeSettings({ extendMaxVolume: true }));
     await page.locator('.INVP__extend-max-volume').waitFor({ state: 'attached' });

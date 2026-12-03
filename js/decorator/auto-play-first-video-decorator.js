@@ -8,18 +8,44 @@ class AutoPlayFirstVideoDecorator extends Decorator {
         const previousAutoplay = video.autoplay;
         const previousMuted = video.muted;
         const ownerDocument = prismPlayer.element.ownerDocument;
+        const documents = [ownerDocument];
+        // A same-origin article iframe may be surrounded by a top-level
+        // page. A click in either document should count as activation.
+        let current = ownerDocument.defaultView;
+        while (current && current.parent !== current) {
+            try {
+                current = current.parent;
+                documents.push(current.document);
+            } catch {
+                break;
+            }
+        }
         const events = ['keydown', 'pointerdown', 'touchend'];
+        const mediaEvents = ['volumechange', 'loadedmetadata', 'play'];
+        let awaitingActivation = !isUserActivated() && !previousMuted;
+        const enforceMute = () => {
+            if (awaitingActivation && !video.muted) video.muted = true;
+        };
         const removeActivationListeners = () => {
-            for (const event of events) ownerDocument.removeEventListener(event, unmute);
+            for (const doc of documents) {
+                for (const event of events) doc.removeEventListener(event, unmute, true);
+            }
+            for (const event of mediaEvents) video.removeEventListener(event, enforceMute);
         };
         const unmute = event => {
             if (!event.isTrusted) return;
+            awaitingActivation = false;
             video.muted = previousMuted;
             removeActivationListeners();
         };
-        if (!isUserActivated() && !previousMuted) {
-            video.muted = true;
-            for (const event of events) ownerDocument.addEventListener(event, unmute);
+        if (awaitingActivation) {
+            // The native player initializes audio during media load and
+            // may reset muted. Keep autoplay muted until a real input event.
+            for (const event of mediaEvents) video.addEventListener(event, enforceMute);
+            for (const doc of documents) {
+                for (const event of events) doc.addEventListener(event, unmute, true);
+            }
+            enforceMute();
         }
         video.autoplay = true;
         prismPlayer.query('playButton')?.click();

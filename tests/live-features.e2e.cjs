@@ -109,8 +109,16 @@ for (const [name, url] of examples) {
             assert.deepEqual(await player.locator('.INVP__added-playback-rate-item').evaluateAll(items =>
                 items.map(item => Number(item.getAttribute('playback-rate')))),
             [0.25, 0.75, 1.25, 1.75, 2.25, 2.5, 3, 3.5, 4]);
-            await player.locator('[playback-rate="4.0"]').click();
-            await wait(() => document.querySelector('.pzp-pc video').playbackRate === 4);
+            for (const value of ['0.25', '0.75', '1.25', '1.75', '2.25', '2.5', '3.0', '3.5', '4.0']) {
+                await player.locator('[playback-rate="' + value + '"]').click();
+                await wait(value => document.querySelector('.pzp-pc video').playbackRate === value, Number(value));
+                await rate.locator('.INVP__ui-label').filter({ hasText: value + 'x' }).waitFor({ state: 'attached' });
+                if (value !== '4.0') {
+                    await player.hover();
+                    await rate.click();
+                    await wait(() => document.querySelector('.pzp-pc').classList.contains('pzp-pc--setting-playbackrate'));
+                }
+            }
             await player.focus();
             await player.press('Backslash');
             await wait(() => document.querySelector('.pzp-pc video').playbackRate === 1);
@@ -118,7 +126,7 @@ for (const [name, url] of examples) {
             await wait(() => document.querySelector('.pzp-pc video').playbackRate === 1.25);
             await player.press('BracketLeft');
             await wait(() => document.querySelector('.pzp-pc video').playbackRate === 1);
-            assert.equal(await rate.locator('.INVP__ui-label').textContent(), '1.0x');
+            await rate.locator('.INVP__ui-label').filter({ hasText: '1.0x' }).waitFor({ state: 'attached' });
         });
 
         await t.test('volume-slider hover area, expanded width and animation toggle', async () => {
@@ -189,7 +197,18 @@ for (const [name, url] of examples) {
                 console.log(name + ': MAX activated on permitted media');
             } else {
                 assert.match(await max.getAttribute('title'), /지원하지 않습니다/);
-                console.log(name + ': source did not permit Web Audio; safe fallback confirmed');
+                const corsProbe = await video.evaluate(async v => {
+                    try {
+                        const response = await fetch(v.currentSrc || v.src, {
+                            method: 'HEAD', mode: 'cors', credentials: 'omit',
+                            signal: AbortSignal.timeout(5000),
+                        });
+                        return { corsReadable: true, status: response.status };
+                    } catch {
+                        return { corsReadable: false };
+                    }
+                });
+                console.log(name + ': source did not permit Web Audio; safe fallback confirmed', corsProbe);
             }
             await change({ extendMaxVolume: false });
             await max.waitFor({ state: 'detached' });
@@ -226,10 +245,39 @@ for (const [name, url] of examples) {
     test(name + ': autoplay starts without interaction and unmutes on activation', { timeout: 90000 }, async t => {
         const { page, player, video, wait } = await setup(t, url, { autoPlayFirstVideo: true });
         await playing(wait);
-        assert.equal(await video.evaluate(v => v.muted), true);
+        await wait(() => document.querySelector('.pzp-pc video').muted);
         // A genuine input event outside the playback controls.
         await player.focus();
-        await page.keyboard.press('Shift');
+        await page.keyboard.press('KeyA');
         await wait(() => !document.querySelector('.pzp-pc video').muted);
     });
 }
+
+test('public blog with multiple native videos: first-only autoplay and previous-video pause', { timeout: 120000 }, async t => {
+    const { frame, wait, change } = await setup(
+        t,
+        'https://blog.naver.com/PostView.naver?blogId=centaro90&logNo=224358536513',
+        { autoPlayFirstVideo: true, autoPauseLastVideo: false },
+    );
+    await wait(() => document.querySelectorAll('.pzp-pc video').length >= 2);
+    const players = frame.locator('.pzp-pc');
+    const first = players.nth(0).locator('video');
+    const second = players.nth(1).locator('video');
+    await playing(wait);
+    assert.equal(await first.evaluate(v => v.autoplay), true);
+    assert.equal(await second.evaluate(v => v.autoplay), false);
+    assert.equal(await second.evaluate(v => v.paused), true);
+    await change({ autoPauseLastVideo: true });
+    await players.nth(1).locator('.pzp-pc__brand-playback-button').click();
+    await wait(() => {
+        const [first, second] = document.querySelectorAll('.pzp-pc video');
+        return first.paused && !second.paused && second.currentTime > 0;
+    });
+    // Re-enable the first media after a trusted activation on the second.
+    // The second should pause in response to the first media's native play event.
+    await first.evaluate(v => v.play());
+    await wait(() => {
+        const [first, second] = document.querySelectorAll('.pzp-pc video');
+        return !first.paused && second.paused;
+    });
+});

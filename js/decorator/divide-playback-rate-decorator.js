@@ -39,16 +39,10 @@ class DividePlaybackRateDecorator extends Decorator {
             }
             const allItems = prismPlayer.queryAll('playbackRateSettingItems');
             const checkedItem = this.getCheckedSettingItem(allItems);
-            if (clickedItem === checkedItem) {
-                return;
-            }
-
             checkedItem?.classList.remove(CHECKED_SETTING_ITEM_CLASS); // uncheck
             clickedItem.classList.add(CHECKED_SETTING_ITEM_CLASS); // check
-            if (currentPlaybackRate === null || Math.abs(playbackRate - currentPlaybackRate) > 0.01) {
-                currentPlaybackRate = playbackRate;
-                prismPlayer.query('video').dispatchEvent(new Event('ratechange')); // change playback rate
-            }
+            currentPlaybackRate = playbackRate;
+            prismPlayer.query('video').playbackRate = playbackRate;
             const menu = prismPlayer.query('playbackRateSettingMenu');
             this.getSettingMenuValueSpan(menu).textContent = playbackRateText + 'x'; // change menu text
             prismPlayer.element.click(); // close setting pane
