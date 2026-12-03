@@ -60,6 +60,51 @@ async function pause(video) {
     await video.evaluate(v => v.pause());
 }
 
+async function measureLiveAudio(page) {
+    // Read the gain node in the extension's isolated world. The audio
+    // analyser is connected only during this automated playback test.
+    const session = await page.context().newCDPSession(page);
+    const contexts = [];
+    session.on('Runtime.executionContextCreated', ({ context }) => contexts.push(context));
+    try {
+        await session.send('Runtime.enable');
+        for (const context of contexts) {
+            if (context.auxData?.type !== 'isolated') continue;
+            const evaluation = await session.send('Runtime.evaluate', {
+                contextId: context.id, userGesture: false, returnByValue: true,
+                expression: 'typeof ExtendMaxVolumeDecorator !== "undefined" && !!ExtendMaxVolumeDecorator.gainNode',
+            }).catch(() => null);
+            if (!evaluation?.result.value) continue;
+            const result = await session.send('Runtime.evaluate', {
+                contextId: context.id, userGesture: false, returnByValue: true, awaitPromise: true,
+                expression: `(async () => {
+                    const gain = ExtendMaxVolumeDecorator.gainNode;
+                    const analyser = ExtendMaxVolumeDecorator.audioContext.createAnalyser();
+                    const buffer = new Float32Array(analyser.fftSize);
+                    gain.connect(analyser);
+                    let peakRms = 0;
+                    try {
+                        for (let i = 0; i < 12; i++) {
+                            await new Promise(resolve => setTimeout(resolve, 150));
+                            analyser.getFloatTimeDomainData(buffer);
+                            const rms = Math.sqrt(buffer.reduce((sum, value) => sum + value * value, 0) / buffer.length);
+                            peakRms = Math.max(peakRms, rms);
+                        }
+                        return { gain: gain.gain.value, peakRms };
+                    } finally {
+                        gain.disconnect(analyser);
+                    }
+                })()`,
+            });
+            if (result.exceptionDetails) throw new Error('Could not inspect the live Web Audio gain');
+            return result.result.value;
+        }
+        throw new Error('No live extension gain node was found in the browser');
+    } finally {
+        await session.detach();
+    }
+}
+
 for (const [name, url] of examples) {
     test(name + ': live controls and all single-player features', { timeout: 180000 }, async t => {
         const { page, player, video, wait, change } = await setup(t, url);
@@ -187,20 +232,29 @@ for (const [name, url] of examples) {
             await bottomPlay.hover();
             const max = player.locator('.INVP__extend-max-volume');
             await max.waitFor({ state: 'visible' });
-            await pause(video);
-            const before = await video.evaluate(v => ({ time: v.currentTime, volume: v.volume, rate: v.playbackRate }));
+            // Exercise initial CORS reloading in both playback states.
+            if (name === 'blog') await pause(video);
+            else await video.evaluate(v => v.play());
+            const before = await video.evaluate(v => ({
+                time: v.currentTime, volume: v.volume, rate: v.playbackRate, paused: v.paused,
+            }));
             await max.click();
             await max.waitFor({ state: 'detached', timeout: 25000 });
-            await wait(({ time, volume, rate }) => {
+            await wait(({ time, volume, rate, paused }) => {
                 const v = document.querySelector('.pzp-pc video');
-                return v.readyState >= 2 && v.paused && Math.abs(v.currentTime - time) < .2
+                const timePreserved = paused ? Math.abs(v.currentTime - time) < .2
+                    : v.currentTime >= time - .2 && v.currentTime < time + 12;
+                return v.readyState >= 2 && v.paused === paused && timePreserved
                     && Math.abs(v.volume - volume) < .02 && v.playbackRate === rate;
             }, before);
             assert.equal(await video.evaluate(v => !!v.crossOrigin || new URL(v.currentSrc).origin === location.origin), true);
             await video.evaluate(v => v.play());
             await wait(time => document.querySelector('.pzp-pc video').currentTime > time + .1, before.time);
+            const audio = await measureLiveAudio(page);
+            assert.equal(audio.gain, 2.5);
+            assert.ok(audio.peakRms > .00001, 'Audio must actually flow into the gain node');
             await pause(video);
-            console.log(name + ': MAX activated on original media and retained playback state');
+            console.log(name + ': MAX activated on original media and retained playback state', audio);
             await change({ extendMaxVolume: false });
             await max.waitFor({ state: 'detached' });
             await change({ defaultVolume: '0.50' });
