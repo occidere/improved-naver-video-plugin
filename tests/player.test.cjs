@@ -218,3 +218,65 @@ test('autoplay applies only to the first player and clears autoplay on disable',
     await page.waitForFunction(() => !document.querySelector('#first video').autoplay);
     assert.deepEqual(errors, []);
 });
+
+test('trusted volume and seek shortcuts follow live setting changes', async t => {
+    const { page, errors } = await setup(t, initialSettings, true);
+    await waitForText(page, '#existing .INVP__quality-display .INVP__ui-label', '1080p');
+    await page.evaluate(() => {
+        const video = document.querySelector('video');
+        video.dispatchEvent(new Event('loadedmetadata'));
+        video.currentTime = 10;
+    });
+    await page.waitForFunction(() => document.querySelector('video').volume === 0.5);
+    await page.locator('#existing').focus();
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => Math.abs(document.querySelector('video').volume - 0.6) < 0.001);
+    await page.evaluate(() => changeSettings({ volumeNumber: '5', timeNumber: '1.5' }));
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => Math.abs(document.querySelector('video').volume - 0.55) < 0.001);
+    await page.keyboard.press('KeyL');
+    assert.equal(await page.locator('video').evaluate(v => v.currentTime), 11.5);
+    await page.keyboard.press('KeyJ');
+    assert.equal(await page.locator('video').evaluate(v => v.currentTime), 10);
+    await page.evaluate(() => changeSettings({ morePreciseInLowVolume: true }));
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => {
+        const volume = document.querySelector('video').volume;
+        return volume > 0.55 && volume < 0.6;
+    });
+    assert.deepEqual(errors, []);
+});
+
+test('volume amplification uses a same-origin media source and can be disabled', async t => {
+    const { page, errors } = await setup(t, initialSettings, true);
+    await waitForText(page, '#existing .INVP__quality-display .INVP__ui-label', '1080p');
+    await page.evaluate(() => {
+        // One second of silent PCM audio in a local blob, so no network or
+        // external media resource is needed to exercise Web Audio.
+        const samples = 8000;
+        const bytes = new ArrayBuffer(44 + samples * 2);
+        const view = new DataView(bytes);
+        const write = (offset, text) => [...text].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+        write(0, 'RIFF');
+        view.setUint32(4, bytes.byteLength - 8, true);
+        write(8, 'WAVEfmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, 8000, true);
+        view.setUint32(28, 16000, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        write(36, 'data');
+        view.setUint32(40, samples * 2, true);
+        document.querySelector('video').src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+    });
+    await page.waitForFunction(() => document.querySelector('video').readyState >= 1);
+    await page.locator('.INVP__extend-max-volume').click();
+    await page.waitForFunction(() => !document.querySelector('.INVP__extend-max-volume'));
+    assert.equal(await page.evaluate(() => ExtendMaxVolumeDecorator.gainNode.gain.value), 2.5);
+    await page.evaluate(() => changeSettings({ extendMaxVolume: false }));
+    await page.evaluate(() => changeSettings({ extendMaxVolume: true }));
+    await page.locator('.INVP__extend-max-volume').waitFor({ state: 'attached' });
+    assert.deepEqual(errors, []);
+});

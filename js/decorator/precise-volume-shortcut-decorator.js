@@ -27,34 +27,31 @@ class PreciseVolumeShortcutDecorator extends Decorator {
 
     decorate(prismPlayer) {
         const video = prismPlayer.query('video');
-        let currentVolume = video.volume;
-        const volumeChangeListener = (event) => {
-            currentVolume = event.currentTarget.volume;
-        };
-        video.addEventListener('volumechange', volumeChangeListener);
-
         const playerKeyDownListener = (event) => {
             if (!event.isTrusted) return;
             if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return;
-            prismPlayer.query('video').volume = currentVolume; // ignore default action
+            if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
             const amount = PreciseVolumeShortcutDecorator.volumeNumber;
             if (!Number.isFinite(amount)) return;
+            // Prism also handles these keys. Capture the event before the
+            // native handler so rapid presses use the actual current volume.
+            event.preventDefault();
+            event.stopImmediatePropagation();
             if (event.code === 'ArrowUp') {
-                this.addVolume(prismPlayer, currentVolume, amount);
+                this.addVolume(prismPlayer, video.volume, amount);
             } else if (event.code === 'ArrowDown') {
-                this.addVolume(prismPlayer, currentVolume, -amount);
+                this.addVolume(prismPlayer, video.volume, -amount);
             }
         };
-        prismPlayer.element.addEventListener('keydown', playerKeyDownListener);
+        prismPlayer.element.addEventListener('keydown', playerKeyDownListener, true);
 
-        prismPlayer.attachListeners(this, { volumeChangeListener, playerKeyDownListener });
+        prismPlayer.attachListeners(this, { playerKeyDownListener });
     }
 
     async clear(prismPlayer) {
-        const { volumeChangeListener, playerKeyDownListener } = prismPlayer.getAttachedListeners(this);
+        const { playerKeyDownListener } = prismPlayer.getAttachedListeners(this);
 
-        prismPlayer.query('video').removeEventListener('volumechange', volumeChangeListener);
-        prismPlayer.element.removeEventListener('keydown', playerKeyDownListener);
+        prismPlayer.element.removeEventListener('keydown', playerKeyDownListener, true);
 
         prismPlayer.detachListeners(this);
         return true;
@@ -62,7 +59,7 @@ class PreciseVolumeShortcutDecorator extends Decorator {
 
     // currentVolume: float
     // amount: int - percentage with regard to max volume
-    async addVolume(prismPlayer, currentVolume, amount) {
+    addVolume(prismPlayer, currentVolume, amount) {
         const maxVolume = prismPlayer._maxVolume || 1;
         if (!Number.isFinite(amount)) return;
         let diffVolumeRatio = amount / 100;

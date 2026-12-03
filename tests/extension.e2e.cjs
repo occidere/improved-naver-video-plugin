@@ -29,6 +29,10 @@ test('unpacked MV3 extension injects into cafe/blog pages and their matching fra
     await worker.evaluate(async () => chrome.storage.sync.set({
         enableApp: true, qualityDisplay: true, selectMaxQuality: true,
     }));
+    const popup = await context.newPage();
+    const extensionId = new URL(worker.url()).hostname;
+    await popup.goto('chrome-extension://' + extensionId + '/popup.html');
+    await popup.waitForFunction(() => document.querySelector('#enableSwitch').checked);
     await context.route(/https:\/\/(cafe|blog)\.naver\.com\/in-vp-test\//, async route => {
         const url = new URL(route.request().url());
         const body = url.pathname.endsWith('/outer')
@@ -44,9 +48,9 @@ test('unpacked MV3 extension injects into cafe/blog pages and their matching fra
         await label.filter({ hasText: '1080p' }).waitFor({ state: 'attached' });
         assert.equal(await label.textContent(), '1080p');
         assert.equal(await page.locator('.INVP__quality-display').count(), 0);
-        await worker.evaluate(() => chrome.storage.sync.set({ enableApp: false }));
+        await popup.locator('.switch .slider').click();
         await label.waitFor({ state: 'detached' });
-        await worker.evaluate(() => chrome.storage.sync.set({ enableApp: true }));
+        await popup.locator('.switch .slider').click();
         await label.filter({ hasText: '1080p' }).waitFor({ state: 'attached' });
         assert.equal(await frame.locator('.INVP__quality-display').count(), 1);
         await page.close();
