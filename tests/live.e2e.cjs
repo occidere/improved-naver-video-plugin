@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { installedWorker } = require('./extension-helpers.cjs');
 const root = path.join(__dirname, '..');
 
 const examples = [
@@ -16,7 +17,7 @@ for (const [name, url] of examples) {
             args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
         });
         t.after(() => context.close());
-        const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+        const worker = await installedWorker(context);
         await worker.evaluate(async () => chrome.storage.sync.set({
             enableApp: true, qualityDisplay: true, selectMaxQuality: true,
             playbackRateDisplay: true, dividePlaybackRate: true,

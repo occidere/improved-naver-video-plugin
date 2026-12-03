@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { installedWorker } = require('./extension-helpers.cjs');
 const root = path.join(__dirname, '..');
 const PC = '.pzp-pc';
 const examples = [
@@ -24,7 +25,7 @@ async function setup(t, url, extraSettings = {}) {
         args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
     });
     t.after(() => context.close());
-    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const worker = await installedWorker(context);
     const change = values => worker.evaluate(values => chrome.storage.sync.set(values), values);
     await change({ ...settings, ...extraSettings });
     const page = await context.newPage();

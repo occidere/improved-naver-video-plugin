@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { installedWorker } = require('./extension-helpers.cjs');
 const root = path.join(__dirname, '..');
 
 const article = `<!doctype html><html><body><div class="pzp pzp-pc">
@@ -25,7 +26,7 @@ test('unpacked MV3 extension injects into cafe/blog pages and their matching fra
         args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
     });
     t.after(() => context.close());
-    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const worker = await installedWorker(context);
     await worker.evaluate(async () => chrome.storage.sync.set({
         enableApp: true, qualityDisplay: true, selectMaxQuality: true,
     }));
@@ -63,10 +64,11 @@ test('unpacked extension auto-plays only the first video and pauses the previous
         args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
     });
     t.after(() => context.close());
-    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const worker = await installedWorker(context);
     await worker.evaluate(() => chrome.storage.sync.set({
         enableApp: true, autoPlayFirstVideo: true, autoPauseLastVideo: true,
     }));
+    assert.equal(await worker.evaluate(async () => (await chrome.storage.sync.get('autoPlayFirstVideo')).autoPlayFirstVideo), true);
     // Two actual HTMLMediaElements playing locally generated silent PCM,
     // not stubbed playback methods or synthetic media events.
     const fixture = `<!doctype html><html><body>
@@ -117,7 +119,7 @@ test('every popup checkbox and numeric/range setting persists through a popup re
         args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
     });
     t.after(() => context.close());
-    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const worker = await installedWorker(context);
     const getSettings = () => worker.evaluate(() => chrome.storage.sync.get(null));
     const popup = await context.newPage();
     await popup.goto('chrome-extension://' + new URL(worker.url()).hostname + '/popup.html');
