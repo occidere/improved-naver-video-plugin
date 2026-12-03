@@ -6,7 +6,7 @@ async function init() {
         const checkbox = wrapper.querySelector('input[type=checkbox]');
         checkbox.checked = settings[checkbox.name];
         checkbox.addEventListener('change', () => {
-            saveSetting(checkbox.name, checkbox.checked, getEventFromCheckbox(checkbox.name));
+            saveSetting(checkbox.name, checkbox.checked);
         });
     }
 
@@ -40,7 +40,7 @@ async function init() {
             setIndicator(range.value);
         });
         range.addEventListener('change', () => { // range is released
-            saveSetting(range.name, range.value, DEFAULT_VOLUME_CHANGED_EVENT);
+            saveSetting(range.name, range.value);
         });
     }
 
@@ -111,7 +111,9 @@ async function init() {
             let value = parseInt(input.value);
             value = Math.max(value, 1);  // value >= 1
             value = Math.min(value, 20); // value <= 20
-            saveSetting(input.name, value.toFixed(), VOLUME_NUMBER_CHANGED_EVENT);
+            if (!Number.isFinite(value)) value = 10;
+            input.value = value.toFixed();
+            saveSetting(input.name, input.value);
         });
     }
 
@@ -149,36 +151,15 @@ async function init() {
             let value = parseFloat(input.value);
             value = Math.max(value, 0.1); // value >= 0.1
             value = Math.min(value, 60);  // value <= 60
-            saveSetting(input.name, value.toFixed(1), TIME_NUMBER_CHANGED_EVENT);
+            if (!Number.isFinite(value)) value = 2;
+            input.value = value.toFixed(1);
+            saveSetting(input.name, input.value);
         });
     }
 }
 
-function getEventFromCheckbox(checkboxName) {
-    switch (checkboxName) {
-        case 'morePreciseInLowVolume':
-            return MORE_PRECISE_IN_LOW_VOLUME_SETTING_CHANGED;
-    }
-    return SETTING_CHANGED_EVENT;
-}
-
-async function saveSetting(key, value, event) {
+async function saveSetting(key, value) {
     await chrome.storage.sync.set({ [key]: value });
-    if (event) {
-        sendAppMessage(event)
-    }
-}
-
-async function sendAppMessage(event) {
-    const message = { app: APP_NAME, event: event };
-    const tabs = await chrome.tabs.query({}); // query all tabs
-    for (const tab of tabs) {
-        try {
-            chrome.tabs.sendMessage(tab.id, message);
-        } catch (e) {
-            console.warn(e);
-        }
-    }
 }
 
 document.addEventListener('DOMContentLoaded', init);

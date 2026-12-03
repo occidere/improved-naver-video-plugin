@@ -8,16 +8,10 @@ class PreciseVolumeShortcutDecorator extends Decorator {
     static {
         this.updateVolumeNumber();
         this.updateVolumeAddMode();
-        chrome.runtime.onMessage.addListener((message) => {
-            if (message.app !== APP_NAME) return;
-            switch (message.event) {
-                case VOLUME_NUMBER_CHANGED_EVENT:
-                    this.updateVolumeNumber();
-                    break;
-                case MORE_PRECISE_IN_LOW_VOLUME_SETTING_CHANGED:
-                    this.updateVolumeAddMode();
-                    break;
-            }
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'sync') return;
+            if ('volumeNumber' in changes) this.volumeNumber = parseInt(changes.volumeNumber.newValue);
+            if ('morePreciseInLowVolume' in changes) this.isMorePreciseMode = changes.morePreciseInLowVolume.newValue;
         });
     }
 
@@ -31,36 +25,35 @@ class PreciseVolumeShortcutDecorator extends Decorator {
         this.isMorePreciseMode = settings['morePreciseInLowVolume'];
     }
 
-    async decorate(prismPlayer) {
-        await prismPlayer.getMaxVolume(); // wait until max volume is set
+    decorate(prismPlayer) {
         const video = prismPlayer.query('video');
-        let currentVolume = video.volume;
-        const volumeChangeListener = (event) => {
-            currentVolume = event.currentTarget.volume;
-        };
-        video.addEventListener('volumechange', volumeChangeListener);
-
+        const ownerWindow = prismPlayer.element.ownerDocument.defaultView;
         const playerKeyDownListener = (event) => {
             if (!event.isTrusted) return;
             if (event.code !== 'ArrowUp' && event.code !== 'ArrowDown') return;
-            prismPlayer.query('video').volume = currentVolume; // ignore default action
+            if (!prismPlayer.element.contains(event.target)) return;
+            if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
             const amount = PreciseVolumeShortcutDecorator.volumeNumber;
+            if (!Number.isFinite(amount)) return;
+            // Prism also handles these keys. Capture the event before the
+            // native handler so rapid presses use the actual current volume.
+            event.preventDefault();
+            event.stopImmediatePropagation();
             if (event.code === 'ArrowUp') {
-                this.addVolume(prismPlayer, currentVolume, amount);
+                this.addVolume(prismPlayer, video.volume, amount);
             } else if (event.code === 'ArrowDown') {
-                this.addVolume(prismPlayer, currentVolume, -amount);
+                this.addVolume(prismPlayer, video.volume, -amount);
             }
         };
-        prismPlayer.element.addEventListener('keydown', playerKeyDownListener);
+        ownerWindow.addEventListener('keydown', playerKeyDownListener, true);
 
-        prismPlayer.attachListeners(this, { volumeChangeListener, playerKeyDownListener });
+        prismPlayer.attachListeners(this, { playerKeyDownListener, ownerWindow });
     }
 
     async clear(prismPlayer) {
-        const { volumeChangeListener, playerKeyDownListener } = prismPlayer.getAttachedListeners(this);
+        const { playerKeyDownListener, ownerWindow } = prismPlayer.getAttachedListeners(this);
 
-        prismPlayer.query('video').removeEventListener('volumechange', volumeChangeListener);
-        prismPlayer.element.removeEventListener('keydown', playerKeyDownListener);
+        ownerWindow.removeEventListener('keydown', playerKeyDownListener, true);
 
         prismPlayer.detachListeners(this);
         return true;
@@ -68,8 +61,9 @@ class PreciseVolumeShortcutDecorator extends Decorator {
 
     // currentVolume: float
     // amount: int - percentage with regard to max volume
-    async addVolume(prismPlayer, currentVolume, amount) {
-        const maxVolume = await prismPlayer.getMaxVolume();
+    addVolume(prismPlayer, currentVolume, amount) {
+        const maxVolume = prismPlayer._maxVolume || 1;
+        if (!Number.isFinite(amount)) return;
         let diffVolumeRatio = amount / 100;
         if (PreciseVolumeShortcutDecorator.isMorePreciseMode) {
             diffVolumeRatio = this.getDiffVolumeRatioInMorePreciseMode(diffVolumeRatio, currentVolume / maxVolume);

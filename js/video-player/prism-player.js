@@ -39,42 +39,35 @@ class PrismPlayer extends VideoPlayer {
     constructor(videoPlayerElement) {
         super(videoPlayerElement);
 
-        // initialize maxVolume
+        this.video = this.element.querySelector('video');
         const onFirstLoaded = () => {
+            if (this.loaded) return;
             this.loaded = true;
-            this._maxVolume = this.query('video').volume;
+            this._maxVolume = this.video.volume || 1;
+            this.loadingObserver?.disconnect();
+            this.video.removeEventListener('loadedmetadata', onFirstLoaded);
+            this.dispatchEvent(new Event('firstloaded'));
         };
-
-        // initialize crossOrigin
-        const onSrcLoaded = () => {
-            const video = this.query('video');
-            const srcUrl = new URL(video.src);
-            if (srcUrl.origin !== location.origin) {
-                video.crossOrigin = 'anonymous';
-            }
-        };
-
-        // observing should be before first loading of video
-        new ClassChangeObserver(PrismPlayer.playerStateClassNames['loading'],
+        this.onFirstLoaded = onFirstLoaded;
+        this.video.addEventListener('loadedmetadata', onFirstLoaded);
+        this.loadingObserver = new ClassChangeObserver(PrismPlayer.playerStateClassNames['loading'],
             (appeared, _, observer) => {
                 if (!appeared) {
                     observer.disconnect();
                     onFirstLoaded();
-                    this.dispatchEvent(new Event('firstloaded'));
                 }
-            }).observe(this.element);
+            });
+        this.loadingObserver.observe(this.element);
+        if (this.video.readyState > 0) onFirstLoaded();
+    }
 
-        new MutationObserver((mutationList, observer) => {
-            for (const mutation of mutationList) {
-                if (mutation.target.src) {
-                    observer.disconnect();
-                    onSrcLoaded();
-                }
-            }
-        }).observe(this.query('video'), { attributeFilter: ['src'] });
+    dispose() {
+        this.loadingObserver.disconnect();
+        this.video.removeEventListener('loadedmetadata', this.onFirstLoaded);
     }
 
     query(key) {
+        if (key === 'video') return this.video;
         return this.element.querySelector(PrismPlayer.elementSelectors[key]);
     }
     queryAll(key) {
@@ -103,16 +96,8 @@ class PrismPlayer extends VideoPlayer {
 
     // ul.pzp-pc-setting-quality-pane__list-container
     //   >> li.pzp-pc-ui-setting-quality-item
-    async getQualitySettingItems() {
-        const QUALITY_SETTING_ITEM_CLASS = 'pzp-ui-setting-quality-item';
-        const lis = this.element.querySelectorAll('li.' + QUALITY_SETTING_ITEM_CLASS);
-        if (lis.length > 0) {
-            return lis;
-        }
-
-        const ul = this.element.querySelector('ul.pzp-setting-quality-pane__list');
-        await getOrObserveChildByClassName(ul, QUALITY_SETTING_ITEM_CLASS); // wait until items are loaded
-        return ul.querySelectorAll('li.' + QUALITY_SETTING_ITEM_CLASS);
+    getQualitySettingItems() {
+        return this.element.querySelectorAll('li.pzp-ui-setting-quality-item, li.pzp-pc-ui-setting-quality-item');
     }
 }
 

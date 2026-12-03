@@ -3,7 +3,7 @@ function sleep(ms) {
 }
 
 function isUserActivated() {
-    return navigator.userActivation.hasBeenActive;
+    return navigator.userActivation?.hasBeenActive ?? false;
 }
 
 function setUserActivationListener(ownerDocument, listener) {
@@ -81,7 +81,7 @@ class ClassChangeObserver extends MutationObserver {
     constructor(className, callback) {
         super((mutationList, observer) => {
             for (const mutation of mutationList) {
-                const existed = mutation.oldValue.includes(className);
+                const existed = (mutation.oldValue || '').split(/\s+/).includes(className);
                 const exist = mutation.target.classList.contains(className);
                 if (existed != exist) {
                     callback(exist, mutation.target, observer);

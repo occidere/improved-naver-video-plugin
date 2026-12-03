@@ -1,40 +1,30 @@
-function init() {
-    const videoPlayerFinder = getVideoPlayerFinder();
-    if (!videoPlayerFinder?.connect(document)) {
-        return; // video player cannot exist
-    }
-
-    update(videoPlayerFinder);
-
-    chrome.runtime.onMessage.addListener((message) => {
-        if (message.app !== APP_NAME) return;
-        switch (message.event) {
-            case SETTING_CHANGED_EVENT:
-                update(videoPlayerFinder);
-                break;
-            case DEFAULT_VOLUME_CHANGED_EVENT:
-                forceRedecorate(videoPlayerFinder.videoPlayers, 'SetDefaultVolumeDecorator');
-                update(videoPlayerFinder);
-                break;
+async function init() {
+    const finder = new VideoPlayerFinder();
+    const settings = await chrome.storage.sync.get(null);
+    const reconcile = player => reconcilePlayer(player, settings);
+    finder.onRemove = player => {
+        player.removed = true;
+        reconcilePlayer(player, settings);
+    };
+    finder.applyCallback(reconcile);
+    finder.connect(document);
+    chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'sync') return;
+        for (const [key, change] of Object.entries(changes)) settings[key] = change.newValue;
+        if ('defaultVolume' in changes) {
+            for (const player of finder.videoPlayers) {
+                if (settings.enableApp && settings.setDefaultVolume && player.decorated.SetDefaultVolumeDecorator) {
+                    player.listeners.SetDefaultVolumeDecorator?.applyVolume();
+                }
+            }
         }
+        finder.applyCallback(reconcile);
     });
-}
-
-function getVideoPlayerFinder() {
-    switch (location.hostname) {
-        case 'cafe.naver.com':
-            return new CafeVideoPlayerFinder;
-        case 'blog.naver.com':
-            return new BlogVideoPlayerFinder;
-    }
 }
 
 // [ [decorator, isEnabled], ... ]
 function getDecorators(settings) {
-    switch (location.hostname) {
-        case 'cafe.naver.com':
-        case 'blog.naver.com':
-            return [
+    return [
                 [new QualityDisplayDecorator, settings['qualityDisplay']],
                 [new SelectMaxQualityDecorator, settings['selectMaxQuality']],
                 [new PlaybackRateDisplayDecorator, settings['playbackRateDisplay']],
@@ -54,45 +44,55 @@ function getDecorators(settings) {
                 [new PreserveVolumeAfterReplayDecorator, settings['setDefaultVolume']
                                                       || settings['extendMaxVolume']
                                                       || settings['preciseVolumeShortcut']],
-            ];
-    }
+    ];
 }
 
-async function update(videoPlayerFinder) {
-    const settings = await chrome.storage.sync.get(null); // get all items
-    if (!settings['enableApp']) {
-        for (const item in settings) {
-            if (settings[item] === true) {
-                settings[item] = false;
-            }
-        }
-    }
-    const decorators = getDecorators(settings);
-    videoPlayerFinder.applyCallback((videoPlayer) => {
-        for (const [decorator, isEnabled] of decorators) {
-            const decoratorName = decorator.constructor.name;
-            const isDecorated = videoPlayer.decorated[decoratorName];
-            try {
-                if (!isDecorated && isEnabled) {
-                    videoPlayer.decorated[decoratorName] = true;
-                    decorator.decorate(videoPlayer);
-                } else if (isDecorated && !isEnabled) {
-                    decorator.clear(videoPlayer).then((res) => {
-                        if (res) {
-                            videoPlayer.decorated[decoratorName] = false;
-                        }
-                    });
+const requiredControls = {
+    QualityDisplayDecorator: ['bottomRightButtons', 'settingButton'],
+    PlaybackRateDisplayDecorator: ['bottomRightButtons', 'settingButton'],
+    DividePlaybackRateDecorator: ['playbackRateSettingMenu'],
+    HideSettingButtonDecorator: ['settingButton'],
+    EasyOpenVolumeSliderDecorator: ['bottomButtons'],
+    ExtendVolumeSliderDecorator: ['volumeControl'],
+    RemoveVolumeSliderAnimationDecorator: ['volumeControl'],
+    ExtendMaxVolumeDecorator: ['volumeControl'],
+    FixMouseActionDecorator: ['playButton'],
+    AutoPlayFirstVideoDecorator: ['playButton'],
+};
+
+function reconcilePlayer(player, settings) {
+    for (const [decorator, enabled] of getDecorators(settings)) {
+        const name = decorator.constructor.name;
+        const desired = !player.removed && settings.enableApp && enabled;
+        if (player.decorated[name] === 'pending') continue;
+        if (desired && !player.decorated[name]) {
+            if (requiredControls[name]?.some(key => !player.query(key))) continue;
+            if (name === 'SelectMaxQualityDecorator' && !player.getQualitySettingItems().length) continue;
+            if (name === 'DividePlaybackRateDecorator' &&
+                !['0.5x', '1.0x', '1.5x', '2.0x'].every(rate => [...player.queryAll('playbackRateSettingItems')]
+                    .some(item => item.querySelector('span.' + PLAYBACK_RATE_SETTING_ITEM_SPAN_CLASS)?.textContent.includes(rate)))) continue;
+            player.decorated[name] = 'pending';
+            Promise.resolve().then(() => decorator.decorate(player)).then(result => {
+                if (result === false) {
+                    delete player.decorated[name];
+                    return;
                 }
-            } catch (e) {
-                console.warn(e);
-            }
+                player.decorated[name] = true;
+                reconcilePlayer(player, settings);
+            }).catch(error => {
+                delete player.decorated[name];
+                console.warn(APP_NAME, name, error);
+            });
+        } else if (!desired && player.decorated[name]) {
+            player.decorated[name] = 'pending';
+            Promise.resolve().then(() => decorator.clear(player)).then(() => {
+                delete player.decorated[name];
+                reconcilePlayer(player, settings);
+            }).catch(error => {
+                delete player.decorated[name];
+                console.warn(APP_NAME, name, error);
+            });
         }
-    });
-}
-
-function forceRedecorate(videoPlayers, decoratorName) {
-    for (const video of videoPlayers) {
-        video.decorated[decoratorName] = false;
     }
 }
 

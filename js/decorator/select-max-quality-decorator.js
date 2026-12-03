@@ -1,13 +1,12 @@
 class SelectMaxQualityDecorator extends Decorator {
 
-    async decorate(prismPlayer) {
-        const lis = await prismPlayer.getQualitySettingItems();
-        for (const li of lis) {
-            if (!this.isQualitySettingItemAuto(li)) {
-                li.click();
-                break;
-            }
-        }
+    decorate(prismPlayer) {
+        const ranked = [...prismPlayer.getQualitySettingItems()]
+            .map(item => ({ item, height: Number((this.getQualitySettingItemSpan(item)?.textContent || item.textContent).match(/(\d+)\s*p\b/i)?.[1]) }))
+            .filter(({ item, height }) => height > 0 && !this.isQualitySettingItemAuto(item) && item.getAttribute('aria-disabled') !== 'true')
+            .sort((a, b) => b.height - a.height);
+        if (!ranked.length) return false;
+        ranked[0].item.click();
     }
 
     async clear() {
@@ -16,10 +15,10 @@ class SelectMaxQualityDecorator extends Decorator {
 
     isQualitySettingItemAuto(li) {
         const span = this.getQualitySettingItemSpan(li);
-        return span.textContent.includes('자동');
+        return /자동|auto/i.test(span?.textContent || li.textContent);
     }
 
     getQualitySettingItemSpan(li) {
-        return li.querySelector('span.' + QUALITY_SETTING_ITEM_SPAN_CLASS);
+        return li.querySelector('span.' + QUALITY_SETTING_ITEM_SPAN_CLASS + ', span.pzp-pc-ui-setting-quality-item__prefix');
     }
 }
