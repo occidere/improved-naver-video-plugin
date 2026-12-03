@@ -1,0 +1,235 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const root = path.join(__dirname, '..');
+const PC = '.pzp-pc';
+const examples = [
+    ['blog', 'https://blog.naver.com/PostView.naver?blogId=mohw2016&logNo=221706752368'],
+    ['cafe', 'https://cafe.naver.com/steamindiegame/11933938'],
+];
+const settings = {
+    enableApp: true, qualityDisplay: true, selectMaxQuality: true,
+    playbackRateDisplay: true, dividePlaybackRate: true, autoPlayFirstVideo: false,
+    autoPauseLastVideo: false, fixMouseAction: true, hideSettingButton: false,
+    easyOpenVolumeSlider: true, extendVolumeSlider: true, removeVolumeSliderAnimation: true,
+    preciseVolumeShortcut: true, volumeNumber: '10', morePreciseInLowVolume: false,
+    extendMaxVolume: true, setDefaultVolume: true, defaultVolume: '0.50',
+    leftRightShortcut: true, timeNumber: '2.0',
+};
+
+async function setup(t, url, extraSettings = {}) {
+    const context = await chromium.launchPersistentContext('', {
+        channel: 'chromium',
+        args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
+    });
+    t.after(() => context.close());
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    const change = values => worker.evaluate(values => chrome.storage.sync.set(values), values);
+    await change({ ...settings, ...extraSettings });
+    const page = await context.newPage();
+    page.setDefaultTimeout(12000);
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+    let frame;
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline && !frame) {
+        for (const candidate of page.frames()) {
+            if (await candidate.locator(PC + ' video').count().catch(() => 0)) {
+                frame = candidate;
+                break;
+            }
+        }
+        if (!frame) await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.ok(frame, 'Prism PC player must load');
+    const player = frame.locator(PC).first();
+    const video = player.locator('video');
+    const wait = (fn, arg) => frame.waitForFunction(fn, arg, { timeout: 12000 });
+    await player.locator('.INVP__quality-display').waitFor({ state: 'attached' });
+    return { page, frame, player, video, wait, change };
+}
+
+async function playing(wait) {
+    await wait(() => {
+        const v = document.querySelector('.pzp-pc video');
+        return v.readyState >= 2 && !v.paused && v.currentTime > 0;
+    });
+}
+
+async function pause(video) {
+    await video.evaluate(v => v.pause());
+}
+
+for (const [name, url] of examples) {
+    test(name + ': live controls and all single-player features', { timeout: 180000 }, async t => {
+        const { page, player, video, wait, change } = await setup(t, url);
+        const quality = player.locator('.INVP__quality-display');
+        const rate = player.locator('.INVP__playback-rate-display');
+        const menuButton = player.locator('.pzp-pc__setting-button');
+        const slider = player.locator('.pzp-pc__volume-slider');
+        const bottomPlay = player.locator('.pzp-pc__playback-switch');
+        const header = player.locator('.pzp-pc__header');
+
+        await t.test('click the player header to start the video', async () => {
+            await header.hover();
+            assert.equal(await header.evaluate(e => getComputedStyle(e).cursor), 'pointer');
+            await header.click();
+            await playing(wait);
+            await pause(video);
+        });
+        // Other checks can still run if the header interaction fails.
+        if ((await video.evaluate(v => v.readyState)) < 2) {
+            await player.locator('.pzp-pc__brand-playback-button').click();
+            await playing(wait);
+            await pause(video);
+        }
+
+        await t.test('quality display opens the real quality menu and follows manual changes', async () => {
+            await change({ hideSettingButton: true });
+            await menuButton.waitFor({ state: 'hidden' });
+            await player.hover();
+            await quality.click();
+            await wait(() => document.querySelector('.pzp-pc').classList.contains('pzp-pc--setting-quality'));
+            const options = player.locator('li.pzp-ui-setting-quality-item');
+            const lower = options.filter({ hasText: /480p/ }).first();
+            await lower.click();
+            await quality.locator('.INVP__ui-label').filter({ hasText: '480p' }).waitFor({ state: 'attached' });
+            await change({ selectMaxQuality: false });
+            await change({ selectMaxQuality: true });
+            await quality.locator('.INVP__ui-label').filter({ hasText: '1080p' }).waitFor({ state: 'attached' });
+            await change({ hideSettingButton: false });
+            await wait(() => document.querySelector('.pzp-pc__setting-button').style.display !== 'none');
+        });
+
+        await t.test('playback-rate menu, all added speeds, and three keyboard shortcuts', async () => {
+            await player.hover();
+            await rate.click();
+            await wait(() => document.querySelector('.pzp-pc').classList.contains('pzp-pc--setting-playbackrate'));
+            // These are the exact added menu values in the popup/extension.
+            assert.deepEqual(await player.locator('.INVP__added-playback-rate-item').evaluateAll(items =>
+                items.map(item => Number(item.getAttribute('playback-rate')))),
+            [0.25, 0.75, 1.25, 1.75, 2.25, 2.5, 3, 3.5, 4]);
+            await player.locator('[playback-rate="4.0"]').click();
+            await wait(() => document.querySelector('.pzp-pc video').playbackRate === 4);
+            await player.focus();
+            await player.press('Backslash');
+            await wait(() => document.querySelector('.pzp-pc video').playbackRate === 1);
+            await player.press('BracketRight');
+            await wait(() => document.querySelector('.pzp-pc video').playbackRate === 1.25);
+            await player.press('BracketLeft');
+            await wait(() => document.querySelector('.pzp-pc video').playbackRate === 1);
+            assert.equal(await rate.locator('.INVP__ui-label').textContent(), '1.0x');
+        });
+
+        await t.test('volume-slider hover area, expanded width and animation toggle', async () => {
+            await player.hover();
+            await bottomPlay.hover();
+            await wait(() => getComputedStyle(document.querySelector('.pzp-pc__volume-slider')).width === '120px');
+            assert.equal(await slider.evaluate(e => getComputedStyle(e).transitionProperty), 'none');
+            await change({ extendVolumeSlider: false });
+            await wait(() => getComputedStyle(document.querySelector('.pzp-pc__volume-slider')).width === '72px');
+            await change({ easyOpenVolumeSlider: false });
+            await wait(() => parseFloat(getComputedStyle(document.querySelector('.pzp-pc__volume-slider')).width) < 72);
+            await change({ removeVolumeSliderAnimation: false });
+            await wait(() => !document.querySelector('.pzp-pc__volume-control').classList.contains('INVP__remove-volume-slider-animation'));
+            await change({ easyOpenVolumeSlider: true, extendVolumeSlider: true, removeVolumeSliderAnimation: true });
+            await bottomPlay.hover();
+            await wait(() => getComputedStyle(document.querySelector('.pzp-pc__volume-slider')).width === '120px');
+        });
+
+        let maxVolume;
+        await t.test('default volume changes immediately, fixed volume steps, and precise low-volume mode', async () => {
+            await change({ defaultVolume: '1.00' });
+            await wait(() => Number(document.querySelector('.pzp-pc__volume-slider').getAttribute('aria-valuenow')) === 100);
+            maxVolume = await video.evaluate(v => v.volume);
+            assert.ok(maxVolume > 0);
+            await change({ defaultVolume: '0.50' });
+            await wait(max => Math.abs(document.querySelector('.pzp-pc video').volume - max / 2) < .015, maxVolume);
+            await player.focus();
+            await player.press('ArrowUp');
+            await wait(max => Math.abs(document.querySelector('.pzp-pc video').volume - max * .6) < .015, maxVolume);
+            await player.press('ArrowDown');
+            await wait(max => Math.abs(document.querySelector('.pzp-pc video').volume - max * .5) < .015, maxVolume);
+            await change({ volumeNumber: '5', defaultVolume: '0.10', morePreciseInLowVolume: true });
+            await wait(max => Math.abs(document.querySelector('.pzp-pc video').volume - max * .1) < .005, maxVolume);
+            const before = await video.evaluate(v => v.volume);
+            await player.press('ArrowUp');
+            await wait(({ before, max }) => {
+                const current = document.querySelector('.pzp-pc video').volume;
+                return current > before + .001 && current < before + max * .05 - .001;
+            }, { before, max: maxVolume });
+            await change({ volumeNumber: '10', morePreciseInLowVolume: false, defaultVolume: '0.50' });
+        });
+
+        await t.test('J/L seek shortcuts follow the configured decimal interval', async () => {
+            await pause(video);
+            await change({ timeNumber: '1.5' });
+            await video.evaluate(v => { v.currentTime = 10; });
+            await wait(() => Math.abs(document.querySelector('.pzp-pc video').currentTime - 10) < .1);
+            await player.focus();
+            await player.press('KeyL');
+            await wait(() => Math.abs(document.querySelector('.pzp-pc video').currentTime - 11.5) < .15);
+            await player.press('KeyJ');
+            await wait(() => Math.abs(document.querySelector('.pzp-pc video').currentTime - 10) < .15);
+        });
+
+        await t.test('MAX button activates for compatible media at 100% volume', async () => {
+            await change({ defaultVolume: '1.00' });
+            await wait(() => Number(document.querySelector('.pzp-pc__volume-slider').getAttribute('aria-valuenow')) === 100);
+            await bottomPlay.hover();
+            const max = player.locator('.INVP__extend-max-volume');
+            await max.waitFor({ state: 'visible' });
+            const compatible = await video.evaluate(v => {
+                const src = v.currentSrc || v.src;
+                return !!src && (!!v.crossOrigin || new URL(src, location.href).origin === location.origin);
+            });
+            await max.click();
+            if (compatible) {
+                await max.waitFor({ state: 'detached' });
+                console.log(name + ': MAX activated on permitted media');
+            } else {
+                assert.match(await max.getAttribute('title'), /지원하지 않습니다/);
+                console.log(name + ': source did not permit Web Audio; safe fallback confirmed');
+            }
+            await change({ extendMaxVolume: false });
+            await max.waitFor({ state: 'detached' });
+            await change({ defaultVolume: '0.50' });
+        });
+
+        await t.test('volume is preserved through a natural ended event and replay', async () => {
+            await video.evaluate(v => { v.volume = .2; v.currentTime = v.duration - .1; });
+            // Native media events (not synthetic dispatch) are used here.
+            await video.evaluate(v => v.play());
+            await wait(() => document.querySelector('.pzp-pc video').ended);
+            await video.evaluate(v => { v.volume = .4; });
+            await video.evaluate(v => v.play());
+            await wait(() => {
+                const v = document.querySelector('.pzp-pc video');
+                return !v.paused && !v.ended && Math.abs(v.volume - .2) < .015;
+            });
+            await pause(video);
+        });
+
+        await t.test('individual display settings disable and re-enable without duplicate buttons', async () => {
+            await change({ qualityDisplay: false, playbackRateDisplay: false, dividePlaybackRate: false });
+            await quality.waitFor({ state: 'detached' });
+            await rate.waitFor({ state: 'detached' });
+            await wait(() => !document.querySelector('.INVP__added-playback-rate-item'));
+            await change({ qualityDisplay: true, playbackRateDisplay: true, dividePlaybackRate: true });
+            await quality.waitFor({ state: 'attached' });
+            await rate.waitFor({ state: 'attached' });
+            assert.equal(await quality.count(), 1);
+            assert.equal(await rate.count(), 1);
+        });
+    });
+
+    test(name + ': autoplay starts without interaction and unmutes on activation', { timeout: 90000 }, async t => {
+        const { page, player, video, wait } = await setup(t, url, { autoPlayFirstVideo: true });
+        await playing(wait);
+        assert.equal(await video.evaluate(v => v.muted), true);
+        // A genuine input event outside the playback controls.
+        await player.focus();
+        await page.keyboard.press('Shift');
+        await wait(() => !document.querySelector('.pzp-pc video').muted);
+    });
+}

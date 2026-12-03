@@ -56,3 +56,57 @@ test('unpacked MV3 extension injects into cafe/blog pages and their matching fra
         await page.close();
     }
 });
+
+test('unpacked extension auto-plays only the first video and pauses the previous video on a real media event', async t => {
+    const context = await chromium.launchPersistentContext('', {
+        channel: 'chromium',
+        args: ['--disable-extensions-except=' + root, '--load-extension=' + root],
+    });
+    t.after(() => context.close());
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker', { timeout: 15000 });
+    await worker.evaluate(() => chrome.storage.sync.set({
+        enableApp: true, autoPlayFirstVideo: true, autoPauseLastVideo: true,
+    }));
+    // Two actual HTMLMediaElements playing locally generated silent PCM,
+    // not stubbed playback methods or synthetic media events.
+    const fixture = `<!doctype html><html><body>
+        <div class="pzp-pc pzp-pc--beforeplay" id="first"><video></video><button class="pzp-pc__brand-playback-button">Play first</button></div>
+        <div class="pzp-pc pzp-pc--beforeplay" id="second"><video></video><button class="pzp-pc__brand-playback-button">Play second</button></div>
+        <script>
+            const frames = 8000 * 20;
+            const bytes = new ArrayBuffer(44 + frames * 2);
+            const view = new DataView(bytes);
+            const write = (offset, text) => [...text].forEach((c, i) => view.setUint8(offset + i, c.charCodeAt(0)));
+            write(0, 'RIFF'); view.setUint32(4, bytes.byteLength - 8, true);
+            write(8, 'WAVEfmt '); view.setUint32(16, 16, true);
+            view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+            view.setUint32(24, 8000, true); view.setUint32(28, 16000, true);
+            view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+            write(36, 'data'); view.setUint32(40, frames * 2, true);
+            const src = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+            for (const player of document.querySelectorAll('.pzp-pc')) {
+                const video = player.querySelector('video');
+                video.src = src;
+                player.querySelector('button').addEventListener('click', () => {
+                    video.play().then(() => player.classList.remove('pzp-pc--beforeplay'));
+                });
+            }
+        </script></body></html>`;
+    await context.route('https://blog.naver.com/in-vp-test/multiple', route =>
+        route.fulfill({ contentType: 'text/html', body: fixture }));
+    const page = await context.newPage();
+    await page.goto('https://blog.naver.com/in-vp-test/multiple');
+    await page.waitForFunction(() => {
+        const first = document.querySelector('#first video');
+        const second = document.querySelector('#second video');
+        return first.currentTime > 0 && !first.paused && second.paused;
+    });
+    assert.equal(await page.locator('#first video').evaluate(v => v.autoplay), true);
+    assert.equal(await page.locator('#second video').evaluate(v => v.autoplay), false);
+    await page.getByRole('button', { name: 'Play second' }).click();
+    await page.waitForFunction(() => document.querySelector('#first video').paused && !document.querySelector('#second video').paused);
+    await worker.evaluate(() => chrome.storage.sync.set({ autoPauseLastVideo: false, autoPlayFirstVideo: false }));
+    await page.waitForFunction(() => !document.querySelector('#first video').autoplay);
+    await page.getByRole('button', { name: 'Play first' }).click();
+    await page.waitForFunction(() => !document.querySelector('#first video').paused && !document.querySelector('#second video').paused);
+});
