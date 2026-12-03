@@ -1,6 +1,8 @@
 class ExtendMaxVolumeDecorator extends Decorator {
 
     static AMPLIFY_FACTOR = 2.5;
+    static CORS_TIMEOUT_MS = 12000;
+    static MEDIA_TIMEOUT_MS = 20000;
 
     static audioContext;
     static gainNode;
@@ -30,16 +32,18 @@ class ExtendMaxVolumeDecorator extends Decorator {
             if (button.disabled) return;
             const video = prismPlayer.query('video');
             button.disabled = true;
-            const audioContext = ExtendMaxVolumeDecorator.getAudioContext();
+            delete button.dataset.invpMaxError;
+            let audioContext;
             try {
+                audioContext = ExtendMaxVolumeDecorator.getAudioContext();
                 await audioContext.resume();
-                if (!await this.prepareMedia(video, button)) {
-                    this.unsupported(button);
+                const result = await this.prepareMedia(video, button);
+                if (!result.ok) {
+                    this.unsupported(button, result.reason, result.retryable);
                     return;
                 }
             } catch (error) {
-                console.warn(APP_NAME, error);
-                this.unsupported(button);
+                this.unsupported(button, 'audio-or-media-error', true);
                 return;
             } finally {
                 button.disabled = false;
@@ -53,7 +57,7 @@ class ExtendMaxVolumeDecorator extends Decorator {
                 prismPlayer.source.disconnect();
                 prismPlayer.source.connect(gainNode);
             } catch (error) {
-                console.warn(APP_NAME, error);
+                this.unsupported(button, 'audio-graph-error', true);
                 return;
             }
 
@@ -61,8 +65,10 @@ class ExtendMaxVolumeDecorator extends Decorator {
         });
     }
 
-    unsupported(button) {
-        const message = '이 동영상은 음량 증폭을 지원하지 않습니다.';
+    unsupported(button, reason, retryable = false) {
+        button.dataset.invpMaxError = reason;
+        const message = retryable ? '음량 증폭 준비에 실패했습니다. 잠시 후 다시 시도해 주세요.'
+            : '이 동영상은 음량 증폭을 지원하지 않습니다.';
         button.title = message;
         const tooltip = button.querySelector('.' + PLAYER_UI_TOOLTIP_CLASS);
         if (tooltip) tooltip.textContent = message;
@@ -70,21 +76,19 @@ class ExtendMaxVolumeDecorator extends Decorator {
 
     async prepareMedia(video, button) {
         const src = video.currentSrc || video.src;
-        if (!src) return false;
+        if (!src) return { ok: false, reason: 'source-not-ready', retryable: true };
         const url = new URL(src, video.ownerDocument.location.href);
-        if (url.origin === video.ownerDocument.location.origin || video.crossOrigin) return true;
+        if (url.origin === video.ownerDocument.location.origin || video.crossOrigin) return { ok: true };
         // Web Audio requires a CORS-enabled media request. For a directly
         // loaded HTTP(S) video, verify ordinary anonymous CORS access before
         // reloading under that mode; do not change unsupported sources.
-        if (!['https:', 'http:'].includes(url.protocol) || video.src !== src) return false;
-        try {
-            const response = await fetch(src, {
-                method: 'HEAD', mode: 'cors', credentials: 'omit',
-                signal: AbortSignal.timeout(5000),
-            });
-            if (!response.ok || !button.isConnected || video.currentSrc !== src) return false;
-        } catch {
-            return false;
+        if (!['https:', 'http:'].includes(url.protocol) || video.src !== src) {
+            return { ok: false, reason: 'unsupported-source' };
+        }
+        const cors = await this.checkCors(src);
+        if (!cors.ok) return cors;
+        if (!button.isConnected || video.currentSrc !== src) {
+            return { ok: false, reason: 'source-changed', retryable: true };
         }
 
         const state = {
@@ -94,15 +98,38 @@ class ExtendMaxVolumeDecorator extends Decorator {
         try {
             video.crossOrigin = 'anonymous';
             await this.reloadMedia(video, state);
-            return true;
+            return { ok: true };
         } catch {
             // Restore the original non-CORS load if the media server or
             // player rejects the CORS-enabled request.
             if (state.cors === null) video.removeAttribute('crossorigin');
             else video.setAttribute('crossorigin', state.cors);
             await this.reloadMedia(video, state);
-            return false;
+            return { ok: false, reason: 'cors-media-reload-failed', retryable: true };
         }
+    }
+
+    async checkCors(src) {
+        // A CDN may time out or return a temporary server error. Retry
+        // once using exactly the same CORS mode, never bypassing a denial.
+        let result;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const response = await fetch(src, {
+                    method: 'HEAD', mode: 'cors', credentials: 'omit',
+                    signal: AbortSignal.timeout(ExtendMaxVolumeDecorator.CORS_TIMEOUT_MS),
+                });
+                if (response.ok) return { ok: true };
+                result = { ok: false, reason: 'cors-http-' + response.status, retryable: response.status >= 500 };
+                if (!result.retryable) return result;
+            } catch (error) {
+                // Fetch deliberately does not distinguish CORS rejection
+                // from network failure; never treat this as permission.
+                result = { ok: false, reason: error.name === 'TimeoutError' ? 'cors-timeout' : 'cors-request-failed', retryable: true };
+            }
+            if (attempt === 0) await sleep(300);
+        }
+        return result;
     }
 
     async reloadMedia(video, state) {
@@ -114,7 +141,7 @@ class ExtendMaxVolumeDecorator extends Decorator {
             };
             const loaded = () => { cleanup(); resolve(); };
             const failed = () => { cleanup(); reject(new Error('Media reload failed')); };
-            const timer = setTimeout(failed, 12000);
+            const timer = setTimeout(failed, ExtendMaxVolumeDecorator.MEDIA_TIMEOUT_MS);
             video.addEventListener('canplay', loaded, { once: true });
             video.addEventListener('error', failed, { once: true });
             video.load();

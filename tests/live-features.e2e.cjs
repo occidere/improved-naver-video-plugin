@@ -107,7 +107,7 @@ async function measureLiveAudio(page) {
 
 for (const [name, url] of examples) {
     test(name + ': live controls and all single-player features', { timeout: 180000 }, async t => {
-        const { page, player, video, wait, change } = await setup(t, url);
+        const { page, frame, player, video, wait, change } = await setup(t, url);
         const quality = player.locator('.INVP__quality-display');
         const rate = player.locator('.INVP__playback-rate-display');
         const menuButton = player.locator('.pzp-pc__setting-button');
@@ -239,7 +239,12 @@ for (const [name, url] of examples) {
                 time: v.currentTime, volume: v.volume, rate: v.playbackRate, paused: v.paused,
             }));
             await max.click();
-            await max.waitFor({ state: 'detached', timeout: 25000 });
+            await frame.waitForFunction(() => {
+                const button = document.querySelector('.pzp-pc .INVP__extend-max-volume');
+                return !button || (!button.disabled && !!button.dataset.invpMaxError);
+            }, undefined, { timeout: 70000 });
+            const failure = await max.count() ? await max.getAttribute('data-invp-max-error') : null;
+            assert.equal(failure, null, 'MAX amplification failure: ' + failure);
             await wait(({ time, volume, rate, paused }) => {
                 const v = document.querySelector('.pzp-pc video');
                 const timePreserved = paused ? Math.abs(v.currentTime - time) < .2

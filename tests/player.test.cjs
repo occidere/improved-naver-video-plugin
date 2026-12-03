@@ -307,3 +307,33 @@ test('volume amplification uses a same-origin media source and can be disabled',
     await page.locator('.INVP__extend-max-volume').waitFor({ state: 'attached' });
     assert.deepEqual(errors, []);
 });
+
+test('MAX retries one transient CORS request failure without bypassing browser CORS', async t => {
+    const { page, errors } = await setup(t, initialSettings, true);
+    let requests = 0;
+    const url = 'https://media.example.test/retry.wav';
+    await page.route(url, async route => {
+        assert.equal(route.request().method(), 'HEAD');
+        requests++;
+        if (requests === 1) return route.abort('timedout');
+        await route.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+    });
+    const result = await page.evaluate(url => new ExtendMaxVolumeDecorator().checkCors(url), url);
+    assert.deepEqual(result, { ok: true });
+    assert.equal(requests, 2);
+    assert.deepEqual(errors, []);
+});
+
+test('MAX does not retry an explicit denied CORS-readable response', async t => {
+    const { page, errors } = await setup(t, initialSettings, true);
+    let requests = 0;
+    const url = 'https://media.example.test/denied.wav';
+    await page.route(url, async route => {
+        requests++;
+        await route.fulfill({ status: 403, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+    });
+    const result = await page.evaluate(url => new ExtendMaxVolumeDecorator().checkCors(url), url);
+    assert.deepEqual(result, { ok: false, reason: 'cors-http-403', retryable: false });
+    assert.equal(requests, 1);
+    assert.deepEqual(errors, []);
+});
