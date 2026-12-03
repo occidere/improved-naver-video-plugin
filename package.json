@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "test:extension": "node --test tests/extension.e2e.cjs"
+    "test:extension": "node --test tests/extension.e2e.cjs",
+    "test:live": "node --test tests/live.e2e.cjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"

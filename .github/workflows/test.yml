@@ -21,3 +21,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - run: npm run test:extension
+      # Public pages can change independently of the extension. Keep this
+      # smoke test separate from deterministic fixture checks.
+      - run: npm run test:live
+        continue-on-error: true

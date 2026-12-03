@@ -52,9 +52,12 @@ npm ci
 npx playwright install chromium
 npm test
 npm run test:extension
+npm run test:live
 ```
 
 회귀 테스트는 현재 Prism PC 플레이어의 주요 DOM 구조를 재현하여 지연 로딩,
 최대 화질 선택, 배속 변경, 음량, 설정 변경 및 게시글 이동을 확인합니다.
 별도로 `test:extension`은 실제 MV3 확장 설치와 동일 출처 iframe에서의
 콘텐츠 스크립트 삽입 및 설정 변경을 검증합니다.
+`test:live`는 공개 카페·블로그 예제에서 화질, 실제 재생, 배속 및 기본 음량을
+확인하며 네트워크와 게시글 상태에 따라 실패할 수 있습니다.
