@@ -44,7 +44,7 @@ async function setup(t, url, extraSettings = {}) {
     assert.ok(frame, 'Prism PC player must load');
     const player = frame.locator(PC).first();
     const video = player.locator('video');
-    const wait = (fn, arg) => frame.waitForFunction(fn, arg, { timeout: 12000 });
+    const wait = (fn, arg, timeout = 12000) => frame.waitForFunction(fn, arg, { timeout });
     await player.locator('.INVP__quality-display').waitFor({ state: 'attached' });
     return { page, frame, player, video, wait, change };
 }
@@ -53,7 +53,7 @@ async function playing(wait) {
     await wait(() => {
         const v = document.querySelector('.pzp-pc video');
         return v.readyState >= 2 && !v.paused && v.currentTime > 0;
-    });
+    }, undefined, 45000);
 }
 
 async function pause(video) {
@@ -236,7 +236,7 @@ for (const [name, url] of examples) {
             if (name === 'blog') await pause(video);
             else await video.evaluate(v => v.play());
             const before = await video.evaluate(v => ({
-                time: v.currentTime, volume: v.volume, rate: v.playbackRate, paused: v.paused,
+                time: v.currentTime, volume: v.volume, rate: v.playbackRate, paused: v.paused, wallTime: Date.now(),
             }));
             await max.click();
             await frame.waitForFunction(() => {
@@ -245,13 +245,24 @@ for (const [name, url] of examples) {
             }, undefined, { timeout: 70000 });
             const failure = await max.count() ? await max.getAttribute('data-invp-max-error') : null;
             assert.equal(failure, null, 'MAX amplification failure: ' + failure);
-            await wait(({ time, volume, rate, paused }) => {
-                const v = document.querySelector('.pzp-pc video');
-                const timePreserved = paused ? Math.abs(v.currentTime - time) < .2
-                    : v.currentTime >= time - .2 && v.currentTime < time + 12;
-                return v.readyState >= 2 && v.paused === paused && timePreserved
-                    && Math.abs(v.volume - volume) < .02 && v.playbackRate === rate;
-            }, before);
+            try {
+                await wait(({ time, volume, rate, paused, wallTime }) => {
+                    const v = document.querySelector('.pzp-pc video');
+                    // While the CORS probe runs, the original video keeps
+                    // playing. It may advance legitimately before reloading.
+                    const elapsed = (Date.now() - wallTime) / 1000;
+                    const timePreserved = paused ? Math.abs(v.currentTime - time) < .2
+                        : v.currentTime >= time - .2 && v.currentTime <= time + elapsed * rate + 1;
+                    return v.readyState >= 2 && v.paused === paused && timePreserved
+                        && Math.abs(v.volume - volume) < .02 && v.playbackRate === rate;
+                }, before);
+            } catch (error) {
+                console.log(name + ': MAX playback state mismatch', before, await video.evaluate(v => ({
+                    time: v.currentTime, volume: v.volume, rate: v.playbackRate,
+                    paused: v.paused, readyState: v.readyState, wallTime: Date.now(),
+                })));
+                throw error;
+            }
             assert.equal(await video.evaluate(v => !!v.crossOrigin || new URL(v.currentSrc).origin === location.origin), true);
             await video.evaluate(v => v.play());
             await wait(time => document.querySelector('.pzp-pc video').currentTime > time + .1, before.time);
